@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 var (
@@ -38,6 +39,11 @@ func (wp *WorkspacePool) RepoPath() string {
 // Returns path to dojo dir
 func (wp *WorkspacePool) DojoDirPath() string {
 	return wp.dojoDir
+}
+
+// Returns path to dojo dir
+func (wp *WorkspacePool) WorkspacePoolPath() string {
+	return filepath.Join(wp.dojoDir, wp.path)
 }
 
 type Workspace struct {
@@ -156,15 +162,17 @@ func resolveDojoWorkspacePool(repoAbsPath, dojoDirPath string) (*WorkspacePool, 
 			path:     filepath.Dir(dojoRelativePath), // path to dojo pool repo
 			repoPath: repoAbsPath,
 		}
-
-		// TODO: perform some validation to confirm that all workspaces
-		// are valid jj repos.
 		workspaces, err := getWorkspaceNames(filepath.Dir(repoAbsPath))
 		if err != nil {
 			return nil, err
 		}
-
 		workspacePool.workspaces = workspaces
+
+		err = workspacePool.validateDojoWorkspacePool()
+		if err != nil {
+			return nil, err
+		}
+
 		return &workspacePool, nil
 	}
 
@@ -184,29 +192,22 @@ func resolveDojoWorkspacePool(repoAbsPath, dojoDirPath string) (*WorkspacePool, 
 		return nil, NotInitialized
 	}
 
-	// Also check that there is default repo symlinked to repoAbsPath
-	target, err := os.Readlink(filepath.Join(expectedDojoPoolDir, "default"))
-	if err != nil {
-		return nil, NotInitialized
-	}
-	if target != repoAbsPath {
-		return nil, NotInitialized
-	}
-
 	workspacePool := WorkspacePool{
 		dojoDir:  dojoDirPath,
 		path:     homeRelativeRepoPath,
 		repoPath: repoAbsPath,
 	}
-
-	// TODO: perform some validation to confirm that all workspaces
-	// are valid jj repos.
 	workspaces, err := getWorkspaceNames(expectedDojoPoolDir)
 	if err != nil {
 		return nil, err
 	}
-
 	workspacePool.workspaces = workspaces
+
+	err = workspacePool.validateDojoWorkspacePool()
+	if err != nil {
+		return nil, err
+	}
+
 	return &workspacePool, nil
 }
 
@@ -235,4 +236,41 @@ func getWorkspaceNames(dojoRepoPath string) ([]string, error) {
 		return dojoPoolSubdirRegex.MatchString(subdir) || subdir == "default"
 	})
 	return slices.Collect(dojoPoolSubdirectories), nil
+}
+
+// Performs validations to confirm that workspace in in a valid state
+func (wp *WorkspacePool) validateDojoWorkspacePool() error {
+	// Check that the default symlinked workspace exists
+	target, err := os.Readlink(filepath.Join(wp.WorkspacePoolPath(), "default"))
+	if err != nil || target != wp.repoPath {
+		return NotInitialized
+	}
+
+	// ensure that all workspaces are valid dojo repos, we do this concurrently...
+	var wg sync.WaitGroup
+	isValidWorkspace := make([]bool, len(wp.workspaces))
+	wg.Add(len(wp.workspaces))
+	for i, workspace := range wp.workspaces {
+		go func() {
+			fullRepoPath := filepath.Join(wp.WorkspacePoolPath(), workspace)
+			rootCmd := exec.Command("jj", "root", "--no-pager")
+			rootCmd.Dir = fullRepoPath
+
+			_, err = rootCmd.Output()
+			isValidWorkspace[i] = err == nil
+
+			wg.Done()
+		}()
+	}
+	wg.Wait()
+
+	for _, valid := range isValidWorkspace {
+		if !valid {
+			return NotInitialized
+		}
+	}
+
+	// TODO: ensure lock file exists
+
+	return nil
 }
