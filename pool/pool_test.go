@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -113,202 +114,176 @@ func (e *testEnv) runJJ(dir string, args ...string) string {
 	return strings.TrimSpace(string(output))
 }
 
-func TestCreateWorkspacePoolFromCWDSucceeds(t *testing.T) {
+func TestCreateWorkspacePoolFromCWD(t *testing.T) {
 	env := setupTestEnv(t)
 	repoPath := env.createJJRepo("projects/my-repo")
 	env.chdir(repoPath)
 
-	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	got, err := CreateWorkspacePoolFromCWD(env.dojoDir)
 	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) unexpected err = %v", env.dojoDir, err)
 	}
 
-	if wp.RepoPath() != repoPath {
-		t.Errorf("RepoPath() = %q, want %q", wp.RepoPath(), repoPath)
+	if got.RepoPath() != repoPath {
+		t.Errorf("got.RepoPath() = %q, want %q", got.RepoPath(), repoPath)
 	}
-	if wp.DojoDirPath() != env.dojoDir {
-		t.Errorf("DojoDirPath() = %q, want %q", wp.DojoDirPath(), env.dojoDir)
-	}
-
-	expectedDefaultPath := filepath.Join(env.dojoDir, "projects/my-repo", "default")
-	workspaces := wp.Workspaces()
-	if len(workspaces) != 1 {
-		t.Fatalf("expected 1 workspace, got %d: %+v", len(workspaces), workspaces)
-	}
-	if workspaces[0].Name != "default" {
-		t.Errorf("workspace name = %q, want %q", workspaces[0].Name, "default")
-	}
-	if workspaces[0].AbsPath != expectedDefaultPath {
-		t.Errorf("workspace AbsPath = %q, want %q", workspaces[0].AbsPath, expectedDefaultPath)
+	if got.DojoDirPath() != env.dojoDir {
+		t.Errorf("got.DojoDirPath() = %q, want %q", got.DojoDirPath(), env.dojoDir)
 	}
 
-	linkTarget, err := os.Readlink(expectedDefaultPath)
+	wantDefaultPath := filepath.Join(env.dojoDir, "projects/my-repo", "default")
+	wantWorkspaces := []Workspace{{Name: "default", AbsPath: wantDefaultPath}}
+	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	}
+
+	gotLinkTarget, err := os.Readlink(wantDefaultPath)
 	if err != nil {
-		t.Fatalf("expected default symlink at %q: %v", expectedDefaultPath, err)
-	}
-	if linkTarget != repoPath {
-		t.Errorf("default symlink target = %q, want %q", linkTarget, repoPath)
+		t.Errorf("os.Readlink(%q) unexpected err = %v", wantDefaultPath, err)
+	} else if gotLinkTarget != repoPath {
+		t.Errorf("os.Readlink(%q) = %q, want %q", wantDefaultPath, gotLinkTarget, repoPath)
 	}
 }
 
-func TestCreateWorkspacePoolFromCWDSuccedsWhenWorkspacePoolAlreadyExists(t *testing.T) {
+func TestCreateWorkspacePoolFromCWD_AlreadyExists(t *testing.T) {
 	env := setupTestEnv(t)
 	repoPath := env.createJJRepo("projects/my-repo")
 	env.chdir(repoPath)
 
 	if _, err := CreateWorkspacePoolFromCWD(env.dojoDir); err != nil {
-		t.Fatalf("initial CreateWorkspacePoolFromCWD failed: %v", err)
+		t.Fatalf("initial CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
 	}
 
-	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	got, err := CreateWorkspacePoolFromCWD(env.dojoDir)
 	if !errors.Is(err, DojoWorkspacePoolAlreadyExists) {
-		t.Fatalf("expected error %v, got %v", DojoWorkspacePoolAlreadyExists, err)
+		t.Errorf("CreateWorkspacePoolFromCWD(%q) err = %v, want %v", env.dojoDir, err, DojoWorkspacePoolAlreadyExists)
 	}
-	if wp == nil {
-		t.Fatalf("expected non-nil WorkspacePool when pool already exists")
-	}
-
-	if wp.RepoPath() != repoPath {
-		t.Errorf("RepoPath() = %q, want %q", wp.RepoPath(), repoPath)
-	}
-	if wp.DojoDirPath() != env.dojoDir {
-		t.Errorf("DojoDirPath() = %q, want %q", wp.DojoDirPath(), env.dojoDir)
+	if got == nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) = nil, want non-nil WorkspacePool", env.dojoDir)
 	}
 
-	expectedDefaultPath := filepath.Join(env.dojoDir, "projects/my-repo", "default")
-	workspaces := wp.Workspaces()
-	if len(workspaces) != 1 {
-		t.Fatalf("expected 1 workspace, got %d: %+v", len(workspaces), workspaces)
+	if got.RepoPath() != repoPath {
+		t.Errorf("got.RepoPath() = %q, want %q", got.RepoPath(), repoPath)
 	}
-	if workspaces[0].Name != "default" || workspaces[0].AbsPath != expectedDefaultPath {
-		t.Errorf("workspace = %+v, want Name=%q AbsPath=%q", workspaces[0], "default", expectedDefaultPath)
+	if got.DojoDirPath() != env.dojoDir {
+		t.Errorf("got.DojoDirPath() = %q, want %q", got.DojoDirPath(), env.dojoDir)
+	}
+
+	wantWorkspaces := []Workspace{{
+		Name:    "default",
+		AbsPath: filepath.Join(env.dojoDir, "projects/my-repo", "default"),
+	}}
+	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 }
 
-func TestCreateWorkspacePoolFromCWDFailsWhenCWDIsNotAJJRepo(t *testing.T) {
+func TestCreateWorkspacePoolFromCWD_NotAJJRepo(t *testing.T) {
 	env := setupTestEnv(t)
 	nonRepoDir := env.createDir("not-a-repo")
 	env.chdir(nonRepoDir)
 
-	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	got, err := CreateWorkspacePoolFromCWD(env.dojoDir)
 	if !errors.Is(err, NotAJJRepo) {
-		t.Fatalf("expected error %v, got %v", NotAJJRepo, err)
+		t.Errorf("CreateWorkspacePoolFromCWD(%q) err = %v, want %v", env.dojoDir, err, NotAJJRepo)
 	}
-	if wp != nil {
-		t.Errorf("expected nil WorkspacePool, got %+v", wp)
+	if got != nil {
+		t.Errorf("CreateWorkspacePoolFromCWD(%q) = %+v, want nil", env.dojoDir, got)
 	}
 }
 
-func TestResolveDojoWorkspacePoolFromCWDSucceeds(t *testing.T) {
+func TestResolveDojoWorkspacePoolFromCWD(t *testing.T) {
 	env := setupTestEnv(t)
 	repoPath := env.createJJRepo("projects/my-repo")
 	env.chdir(repoPath)
 
 	if _, err := CreateWorkspacePoolFromCWD(env.dojoDir); err != nil {
-		t.Fatalf("CreateWorkspacePoolFromCWD failed: %v", err)
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
 	}
 
-	wp, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
+	got, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
 	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
+		t.Fatalf("ResolveDojoWorkspacePoolFromCWD(%q) unexpected err = %v", env.dojoDir, err)
 	}
 
-	if wp.RepoPath() != repoPath {
-		t.Errorf("RepoPath() = %q, want %q", wp.RepoPath(), repoPath)
+	if got.RepoPath() != repoPath {
+		t.Errorf("got.RepoPath() = %q, want %q", got.RepoPath(), repoPath)
 	}
-	if wp.DojoDirPath() != env.dojoDir {
-		t.Errorf("DojoDirPath() = %q, want %q", wp.DojoDirPath(), env.dojoDir)
+	if got.DojoDirPath() != env.dojoDir {
+		t.Errorf("got.DojoDirPath() = %q, want %q", got.DojoDirPath(), env.dojoDir)
 	}
 
-	expectedDefaultPath := filepath.Join(env.dojoDir, "projects/my-repo", "default")
-	workspaces := wp.Workspaces()
-	if len(workspaces) != 1 {
-		t.Fatalf("expected 1 workspace, got %d: %+v", len(workspaces), workspaces)
-	}
-	if workspaces[0].Name != "default" || workspaces[0].AbsPath != expectedDefaultPath {
-		t.Errorf("workspace = %+v, want Name=%q AbsPath=%q", workspaces[0], "default", expectedDefaultPath)
+	wantWorkspaces := []Workspace{{
+		Name:    "default",
+		AbsPath: filepath.Join(env.dojoDir, "projects/my-repo", "default"),
+	}}
+	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 }
 
-func TestResolveDojoWorkspacePoolFromCWDFailsWhenNoPoolExists(t *testing.T) {
-	env := setupTestEnv(t)
-	repoPath := env.createJJRepo("projects/my-repo")
-	env.chdir(repoPath)
-
-	wp, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
-	if !errors.Is(err, NotInitialized) {
-		t.Fatalf("expected error %v, got %v", NotInitialized, err)
-	}
-	if wp != nil {
-		t.Errorf("expected nil WorkspacePool, got %+v", wp)
-	}
-}
-
-func TestResolveDojoWorkspacePoolFromCWDFailsWhenPoolDirDoesntHaveDefaultSymlink(t *testing.T) {
-	env := setupTestEnv(t)
-	repoPath := env.createJJRepo("projects/my-repo")
-	env.chdir(repoPath)
-
-	poolDir := filepath.Join(env.dojoDir, "projects/my-repo")
-	if err := os.MkdirAll(poolDir, 0755); err != nil {
-		t.Fatalf("failed to create pool dir %q: %v", poolDir, err)
-	}
-
-	wp, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
-	if !errors.Is(err, NotInitialized) {
-		t.Fatalf("expected error %v, got %v", NotInitialized, err)
-	}
-	if wp != nil {
-		t.Errorf("expected nil WorkspacePool, got %+v", wp)
-	}
-}
-
-func TestResolveDojoWorkspacePoolFromCWDFailsWhenPoolDirDoesntHaveLockfile(t *testing.T) {
-	env := setupTestEnv(t)
-	repoPath := env.createJJRepo("projects/my-repo")
-	env.chdir(repoPath)
-
-	createdPool, err := CreateWorkspacePoolFromCWD(env.dojoDir)
-	if err != nil {
-		t.Fatalf("CreateWorkspacePoolFromCWD failed: %v", err)
-	}
-
-	lockfilePath := filepath.Join(createdPool.WorkspacePoolPath(), ".lock")
-	if err := os.Remove(lockfilePath); err != nil {
-		t.Fatalf("failed to remove lockfile %q: %v", lockfilePath, err)
-	}
-
-	wp, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
-	if !errors.Is(err, NotInitialized) {
-		t.Fatalf("expected error %v, got %v", NotInitialized, err)
-	}
-	if wp != nil {
-		t.Errorf("expected nil WorkspacePool, got %+v", wp)
-	}
-}
-
-func TestResolveDojoWorkspacePoolFromCWDFailsWhenSomePoolReposAreNotJJRepos(t *testing.T) {
-	env := setupTestEnv(t)
-	repoPath := env.createJJRepo("projects/my-repo")
-	env.chdir(repoPath)
-
-	createdPool, err := CreateWorkspacePoolFromCWD(env.dojoDir)
-	if err != nil {
-		t.Fatalf("CreateWorkspacePoolFromCWD failed: %v", err)
+func TestResolveDojoWorkspacePoolFromCWD_NotInitialized(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, env *testEnv, repoPath string)
+	}{
+		{
+			name:  "no pool exists",
+			setup: func(t *testing.T, env *testEnv, repoPath string) {},
+		},
+		{
+			name: "missing default symlink",
+			setup: func(t *testing.T, env *testEnv, repoPath string) {
+				poolDir := filepath.Join(env.dojoDir, "projects/my-repo")
+				if err := os.MkdirAll(poolDir, 0755); err != nil {
+					t.Fatalf("os.MkdirAll(%q) failed: %v", poolDir, err)
+				}
+			},
+		},
+		{
+			name: "missing lockfile",
+			setup: func(t *testing.T, env *testEnv, repoPath string) {
+				created, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+				if err != nil {
+					t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+				}
+				lockfilePath := filepath.Join(created.WorkspacePoolPath(), ".lock")
+				if err := os.Remove(lockfilePath); err != nil {
+					t.Fatalf("os.Remove(%q) failed: %v", lockfilePath, err)
+				}
+			},
+		},
+		{
+			name: "non-jj workspace dir in pool",
+			setup: func(t *testing.T, env *testEnv, repoPath string) {
+				created, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+				if err != nil {
+					t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+				}
+				env.addJJWorkspace(repoPath, filepath.Join(created.WorkspacePoolPath(), "dojo-1"))
+				nonJJDir := filepath.Join(created.WorkspacePoolPath(), "dojo-2")
+				if err := os.MkdirAll(nonJJDir, 0755); err != nil {
+					t.Fatalf("os.MkdirAll(%q) failed: %v", nonJJDir, err)
+				}
+			},
+		},
 	}
 
-	env.addJJWorkspace(repoPath, filepath.Join(createdPool.WorkspacePoolPath(), "dojo-1"))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupTestEnv(t)
+			repoPath := env.createJJRepo("projects/my-repo")
+			env.chdir(repoPath)
 
-	nonJJWorkspaceDir := filepath.Join(createdPool.WorkspacePoolPath(), "dojo-2")
-	if err := os.MkdirAll(nonJJWorkspaceDir, 0755); err != nil {
-		t.Fatalf("failed to create non-jj workspace dir %q: %v", nonJJWorkspaceDir, err)
-	}
+			tc.setup(t, env, repoPath)
 
-	wp, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
-	if !errors.Is(err, NotInitialized) {
-		t.Fatalf("expected error %v, got %v", NotInitialized, err)
-	}
-	if wp != nil {
-		t.Errorf("expected nil WorkspacePool, got %+v", wp)
+			got, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
+			if !errors.Is(err, NotInitialized) {
+				t.Errorf("ResolveDojoWorkspacePoolFromCWD(%q) err = %v, want %v", env.dojoDir, err, NotInitialized)
+			}
+			if got != nil {
+				t.Errorf("ResolveDojoWorkspacePoolFromCWD(%q) = %+v, want nil", env.dojoDir, got)
+			}
+		})
 	}
 }
