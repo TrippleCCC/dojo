@@ -57,11 +57,6 @@ func main() {
 		initDojoPool(repoRootDir, dojoDirectory)
 	case "list":
 		listAllPoolWorkspaces(repoRootDir, dojoDirectory)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error listing dojo workspaces: %v\n", err)
-			os.Exit(1)
-		}
-		return
 	default:
 		fmt.Fprintf(os.Stderr, "expected 'list' subcommand\n")
 		os.Exit(1)

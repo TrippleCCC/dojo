@@ -67,3 +67,17 @@ func Filter[T any](seq iter.Seq[T], keep func(T) bool) iter.Seq[T] {
 		}
 	}
 }
+
+// Returns top-level subdirectories under path
+func GetDirectSubdirectories(path string) ([]string, error) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var subdirNames []string
+	for _, entry := range entries {
+		subdirNames = append(subdirNames, entry.Name())
+	}
+	return subdirNames, nil
+}
