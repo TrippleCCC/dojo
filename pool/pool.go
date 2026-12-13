@@ -109,16 +109,26 @@ func createDojoWorkspacePool(repoAbsPath, dojoDirPath string) (*WorkspacePool, e
 		return nil, fmt.Errorf("error checking repo path: %w", err)
 	}
 	dojoPoolPath := filepath.Join(dojoDirPath, homeRelativeRepoRootDirPath)
+
+	// 1. Create pool path
 	err = os.MkdirAll(dojoPoolPath, 0755)
 	if err != nil {
 		return nil, fmt.Errorf("error making dojo pool path: %w", err)
 	}
 
+	// 2. Create pool symlink to for default repo
 	dojoPoolDefaultPath := filepath.Join(dojoPoolPath, "default")
 	err = os.Symlink(repoAbsPath, dojoPoolDefaultPath)
 	if err != nil {
 		return nil, fmt.Errorf("error symlinking project to dojo pool directory: %v", err)
 	}
+
+	// 3. Create write lockfile
+	lockFile, err := os.Create(filepath.Join(dojoPoolPath, ".lock"))
+	if err != nil {
+		return nil, fmt.Errorf("error creating pool lockfile: %w", err)
+	}
+	lockFile.Close()
 
 	workspacePool = &WorkspacePool{
 		dojoDir:  dojoDirPath,
@@ -256,8 +266,8 @@ func (wp *WorkspacePool) validateDojoWorkspacePool() error {
 			rootCmd := exec.Command("jj", "root", "--no-pager")
 			rootCmd.Dir = fullRepoPath
 
-			_, err = rootCmd.Output()
-			isValidWorkspace[i] = err == nil
+			_, cmdErr := rootCmd.Output()
+			isValidWorkspace[i] = cmdErr == nil
 
 			wg.Done()
 		}()
@@ -270,7 +280,11 @@ func (wp *WorkspacePool) validateDojoWorkspacePool() error {
 		}
 	}
 
-	// TODO: ensure lock file exists
+	// ensure lock file exists
+	_, err = os.Stat(filepath.Join(wp.dojoDir, wp.path, ".lock"))
+	if err != nil {
+		return NotInitialized
+	}
 
 	return nil
 }
