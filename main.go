@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"dojo/pool"
 	"dojo/util"
 	"fmt"
@@ -63,10 +64,23 @@ func main() {
 	switch os.Args[1] {
 	case "list":
 		listAllPoolWorkspaces(workspacePool)
+	case "create":
+		createNewWorkspace(workspacePool)
 	default:
 		fmt.Fprintf(os.Stderr, "expected 'list' subcommand\n")
 		os.Exit(1)
 	}
+}
+
+func createNewWorkspace(workspacePool *pool.WorkspacePool) {
+	ws, err := workspacePool.CreateNewWorkspace(context.Background())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to create new workspace: %v", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Successfully created new workspace '%s' at '%s'\n", ws.Name, ws.AbsPath)
+	os.Exit(0)
 }
 
 func maybeCreateDojoDirectory(dojoDirectory string) error {

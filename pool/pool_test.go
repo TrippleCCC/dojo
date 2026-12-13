@@ -1,13 +1,19 @@
 package pool
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/gofrs/flock"
 )
 
 // testEnv provides an isolated filesystem and HOME environment for a single test.
@@ -132,7 +138,7 @@ func TestCreateWorkspacePoolFromCWD(t *testing.T) {
 	}
 
 	wantDefaultPath := filepath.Join(env.dojoDir, "projects/my-repo", "default")
-	wantWorkspaces := []Workspace{{Name: "default", AbsPath: wantDefaultPath}}
+	wantWorkspaces := []Workspace{{Name: "default", AbsPath: wantDefaultPath, ID: -1}}
 	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
@@ -172,6 +178,7 @@ func TestCreateWorkspacePoolFromCWD_AlreadyExists(t *testing.T) {
 	wantWorkspaces := []Workspace{{
 		Name:    "default",
 		AbsPath: filepath.Join(env.dojoDir, "projects/my-repo", "default"),
+		ID:      -1,
 	}}
 	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
@@ -216,6 +223,7 @@ func TestResolveDojoWorkspacePoolFromCWD(t *testing.T) {
 	wantWorkspaces := []Workspace{{
 		Name:    "default",
 		AbsPath: filepath.Join(env.dojoDir, "projects/my-repo", "default"),
+		ID:      -1,
 	}}
 	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
@@ -285,5 +293,267 @@ func TestResolveDojoWorkspacePoolFromCWD_NotInitialized(t *testing.T) {
 				t.Errorf("ResolveDojoWorkspacePoolFromCWD(%q) = %+v, want nil", env.dojoDir, got)
 			}
 		})
+	}
+}
+
+func TestWorkspacePool_CreateNewWorkspace(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	got, err := wp.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("wp.CreateNewWorkspace(ctx) unexpected err = %v", err)
+	}
+
+	want := Workspace{
+		Name:    "dojo-1",
+		AbsPath: filepath.Join(wp.WorkspacePoolPath(), "dojo-1"),
+		ID:      1,
+	}
+	if got != want {
+		t.Errorf("wp.CreateNewWorkspace(ctx) = %+v, want %+v", got, want)
+	}
+
+	wantWorkspaces := []Workspace{
+		{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
+		want,
+	}
+	if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	}
+
+	if gotRoot := env.runJJ(got.AbsPath, "workspace", "root"); gotRoot != got.AbsPath {
+		t.Errorf("jj workspace root in %q = %q, want %q", got.AbsPath, gotRoot, got.AbsPath)
+	}
+
+	if _, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir); err != nil {
+		t.Errorf("ResolveDojoWorkspacePoolFromCWD(%q) after CreateNewWorkspace unexpected err = %v", env.dojoDir, err)
+	}
+}
+
+func TestWorkspacePool_CreateNewWorkspace_SequentialAndGap(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	for wantID := 1; wantID <= 2; wantID++ {
+		got, err := wp.CreateNewWorkspace(context.Background())
+		if err != nil {
+			t.Fatalf("wp.CreateNewWorkspace(ctx) call %d unexpected err = %v", wantID, err)
+		}
+		wantName := fmt.Sprintf("dojo-%d", wantID)
+		want := Workspace{
+			Name:    wantName,
+			AbsPath: filepath.Join(wp.WorkspacePoolPath(), wantName),
+			ID:      wantID,
+		}
+		if got != want {
+			t.Errorf("wp.CreateNewWorkspace(ctx) call %d = %+v, want %+v", wantID, got, want)
+		}
+	}
+
+	// Introduce a gap by adding dojo-5 directly; next workspace should be dojo-6.
+	env.addJJWorkspace(repoPath, filepath.Join(wp.WorkspacePoolPath(), "dojo-5"))
+
+	got, err := wp.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("wp.CreateNewWorkspace(ctx) after gap unexpected err = %v", err)
+	}
+	want := Workspace{
+		Name:    "dojo-6",
+		AbsPath: filepath.Join(wp.WorkspacePoolPath(), "dojo-6"),
+		ID:      6,
+	}
+	if got != want {
+		t.Errorf("wp.CreateNewWorkspace(ctx) after gap = %+v, want %+v", got, want)
+	}
+}
+
+func TestWorkspacePool_CreateNewWorkspace_StaleHandleRequeries(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp1, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+	wp2, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("ResolveDojoWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	if _, err := wp1.CreateNewWorkspace(context.Background()); err != nil {
+		t.Fatalf("wp1.CreateNewWorkspace(ctx) failed: %v", err)
+	}
+
+	got, err := wp2.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("wp2.CreateNewWorkspace(ctx) unexpected err = %v", err)
+	}
+
+	want := Workspace{
+		Name:    "dojo-2",
+		AbsPath: filepath.Join(wp2.WorkspacePoolPath(), "dojo-2"),
+		ID:      2,
+	}
+	if got != want {
+		t.Errorf("wp2.CreateNewWorkspace(ctx) = %+v, want %+v", got, want)
+	}
+
+	wantWorkspaces := []Workspace{
+		{Name: "default", AbsPath: filepath.Join(wp2.WorkspacePoolPath(), "default"), ID: -1},
+		{Name: "dojo-1", AbsPath: filepath.Join(wp2.WorkspacePoolPath(), "dojo-1"), ID: 1},
+		want,
+	}
+	if gotWorkspaces := wp2.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("wp2.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	}
+}
+
+func TestWorkspacePool_CreateNewWorkspace_Concurrent(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	basePool, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	const numWorkers = 3
+	pools := make([]*WorkspacePool, numWorkers)
+	for i := range numWorkers {
+		wp, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
+		if err != nil {
+			t.Fatalf("ResolveDojoWorkspacePoolFromCWD(%q) worker %d failed: %v", env.dojoDir, i, err)
+		}
+		pools[i] = wp
+	}
+
+	results := make([]Workspace, numWorkers)
+	errs := make([]error, numWorkers)
+
+	var wg sync.WaitGroup
+	wg.Add(numWorkers)
+	for i := range numWorkers {
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = pools[idx].CreateNewWorkspace(context.Background())
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("worker %d CreateNewWorkspace(ctx) unexpected err = %v", i, err)
+		}
+	}
+
+	slices.SortFunc(results, func(a, b Workspace) int {
+		return a.ID - b.ID
+	})
+
+	want := make([]Workspace, numWorkers)
+	for i := range numWorkers {
+		id := i + 1
+		name := fmt.Sprintf("dojo-%d", id)
+		want[i] = Workspace{
+			Name:    name,
+			AbsPath: filepath.Join(basePool.WorkspacePoolPath(), name),
+			ID:      id,
+		}
+	}
+	if !slices.Equal(results, want) {
+		t.Errorf("concurrent CreateNewWorkspace results = %+v, want %+v", results, want)
+	}
+}
+
+func TestWorkspacePool_CreateNewWorkspace_LockTimeout(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	lock := flock.New(wp.getLockFilePath())
+	if err := lock.Lock(); err != nil {
+		t.Fatalf("lock.Lock() failed: %v", err)
+	}
+	defer lock.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	got, err := wp.CreateNewWorkspace(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("wp.CreateNewWorkspace(ctx) err = %v, want %v", err, context.DeadlineExceeded)
+	}
+	if got != (Workspace{}) {
+		t.Errorf("wp.CreateNewWorkspace(ctx) = %+v, want zero Workspace", got)
+	}
+
+	wantWorkspaces := []Workspace{
+		{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
+	}
+	if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	}
+}
+
+func TestWorkspacePool_CreateNewWorkspace_WaitsForLockRelease(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	lock := flock.New(wp.getLockFilePath())
+	if err := lock.Lock(); err != nil {
+		t.Fatalf("lock.Lock() failed: %v", err)
+	}
+
+	unlocked := make(chan struct{})
+	go func() {
+		defer close(unlocked)
+		time.Sleep(100 * time.Millisecond)
+		_ = lock.Unlock()
+	}()
+	t.Cleanup(func() {
+		<-unlocked
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	got, err := wp.CreateNewWorkspace(ctx)
+	if err != nil {
+		t.Fatalf("wp.CreateNewWorkspace(ctx) unexpected err = %v", err)
+	}
+
+	want := Workspace{
+		Name:    "dojo-1",
+		AbsPath: filepath.Join(wp.WorkspacePoolPath(), "dojo-1"),
+		ID:      1,
+	}
+	if got != want {
+		t.Errorf("wp.CreateNewWorkspace(ctx) = %+v, want %+v", got, want)
 	}
 }
