@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 )
 
@@ -19,11 +21,6 @@ import (
 const DEFAULT_DOJO_MANAGEMENT_DIR_NAME = ".dojo/"
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "expected 'list' subcommand")
-		os.Exit(1)
-	}
-
 	// Environment configed dojo directory
 	dojoDirectory := os.Getenv("DOJO_DIR")
 	if dojoDirectory == "" {
@@ -42,7 +39,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	subcommand := os.Args[1]
+	subcommand := ""
+	if len(os.Args) >= 2 {
+		subcommand = os.Args[1]
+	}
 
 	if subcommand == "init" {
 		initDojoPool(dojoDirectory)
@@ -63,7 +63,9 @@ func main() {
 		}
 	}
 
-	switch os.Args[1] {
+	switch subcommand {
+	case "":
+		enterIdleWorkspace(workspacePool)
 	case "list":
 		listAllPoolWorkspaces(workspacePool)
 	case "create":
@@ -76,6 +78,77 @@ func main() {
 		deleteWorkspace(workspacePool, os.Args[2])
 	default:
 		fmt.Fprintf(os.Stderr, "expected 'init', 'list', 'create', or 'delete' subcommand\n")
+		os.Exit(1)
+	}
+}
+
+func enterIdleWorkspace(workspacePool *pool.WorkspacePool) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error getting current working directory: %v\n", err)
+		os.Exit(1)
+	}
+	if resolvedCWD, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolvedCWD
+	}
+
+	workspaces, err := workspacePool.Workspaces()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error listing workspaces: %v\n", err)
+		os.Exit(1)
+	}
+
+	var target *pool.Workspace
+	for i := range workspaces {
+		ws := workspaces[i]
+		wsPath := ws.AbsPath
+		if resolvedWSPath, err := filepath.EvalSymlinks(ws.AbsPath); err == nil {
+			wsPath = resolvedWSPath
+		}
+
+		// Skip the workspace the caller is currently in.
+		if inCurrentWS, err := util.IsSubpath(wsPath, cwd); err == nil && inCurrentWS {
+			continue
+		}
+
+		if process.CheckWorkspaceInUse(ws.AbsPath) == nil {
+			target = &ws
+			break
+		}
+	}
+
+	if target == nil {
+		ws, err := workspacePool.CreateNewWorkspace(context.Background())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to create new workspace: %v\n", err)
+			os.Exit(1)
+		}
+		target = &ws
+	}
+
+	targetDir := target.AbsPath
+	if resolvedTarget, err := filepath.EvalSymlinks(target.AbsPath); err == nil {
+		targetDir = resolvedTarget
+	}
+
+	if err := os.Chdir(targetDir); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to change directory to workspace %q: %v\n", target.Name, err)
+		os.Exit(1)
+	}
+
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	shellPath, err := exec.LookPath(shell)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to find shell %q: %v\n", shell, err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Entering workspace '%s' at '%s'\n", target.Name, targetDir)
+	if err := syscall.Exec(shellPath, []string{shellPath}, os.Environ()); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to exec shell %q: %v\n", shellPath, err)
 		os.Exit(1)
 	}
 }
