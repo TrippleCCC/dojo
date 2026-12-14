@@ -557,3 +557,206 @@ func TestWorkspacePool_CreateNewWorkspace_WaitsForLockRelease(t *testing.T) {
 		t.Errorf("wp.CreateNewWorkspace(ctx) = %+v, want %+v", got, want)
 	}
 }
+
+func TestWorkspacePool_DeleteWorkspace(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	ws1, err := wp.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("first CreateNewWorkspace(ctx) failed: %v", err)
+	}
+	ws2, err := wp.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("second CreateNewWorkspace(ctx) failed: %v", err)
+	}
+
+	if err := wp.DeleteWorkspace(context.Background(), ws1.Name); err != nil {
+		t.Fatalf("wp.DeleteWorkspace(ctx, %q) unexpected err = %v", ws1.Name, err)
+	}
+
+	wantWorkspaces := []Workspace{
+		{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
+		ws2,
+	}
+	if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	}
+
+	if _, err := os.Stat(ws1.AbsPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("os.Stat(%q) err = %v, want %v", ws1.AbsPath, err, os.ErrNotExist)
+	}
+
+	jjWorkspaces := env.runJJ(repoPath, "workspace", "list")
+	if strings.Contains(jjWorkspaces, ws1.Name+":") {
+		t.Errorf("jj workspace list still contains %q:\n%s", ws1.Name, jjWorkspaces)
+	}
+
+	resolved, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("ResolveDojoWorkspacePoolFromCWD(%q) after DeleteWorkspace unexpected err = %v", env.dojoDir, err)
+	}
+	if gotWorkspaces := resolved.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("resolved.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	}
+}
+
+func TestWorkspacePool_DeleteWorkspace_Errors(t *testing.T) {
+	tests := []struct {
+		name          string
+		workspaceName string
+		wantErr       error
+	}{
+		{
+			name:          "default workspace",
+			workspaceName: "default",
+			wantErr:       ErrCannotDeleteDefaultWorkspace,
+		},
+		{
+			name:          "nonexistent workspace",
+			workspaceName: "dojo-99",
+			wantErr:       ErrWorkspaceNotFound,
+		},
+		{
+			name:          "empty workspace name",
+			workspaceName: "",
+			wantErr:       ErrWorkspaceNotFound,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupTestEnv(t)
+			repoPath := env.createJJRepo("projects/my-repo")
+			env.chdir(repoPath)
+
+			wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+			if err != nil {
+				t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+			}
+
+			err = wp.DeleteWorkspace(context.Background(), tc.workspaceName)
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("wp.DeleteWorkspace(ctx, %q) err = %v, want %v", tc.workspaceName, err, tc.wantErr)
+			}
+
+			wantWorkspaces := []Workspace{
+				{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
+			}
+			if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+				t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+			}
+		})
+	}
+}
+
+func TestWorkspacePool_DeleteWorkspace_StaleHandleRequeries(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp1, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+	wp2, err := ResolveDojoWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("ResolveDojoWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+
+	ws, err := wp1.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("wp1.CreateNewWorkspace(ctx) failed: %v", err)
+	}
+
+	if err := wp2.DeleteWorkspace(context.Background(), ws.Name); err != nil {
+		t.Fatalf("wp2.DeleteWorkspace(ctx, %q) unexpected err = %v", ws.Name, err)
+	}
+
+	wantWorkspaces := []Workspace{
+		{Name: "default", AbsPath: filepath.Join(wp2.WorkspacePoolPath(), "default"), ID: -1},
+	}
+	if gotWorkspaces := wp2.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+		t.Errorf("wp2.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	}
+}
+
+func TestWorkspacePool_DeleteWorkspace_LockTimeout(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+	ws, err := wp.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("wp.CreateNewWorkspace(ctx) failed: %v", err)
+	}
+
+	lock := flock.New(wp.getLockFilePath())
+	if err := lock.Lock(); err != nil {
+		t.Fatalf("lock.Lock() failed: %v", err)
+	}
+	defer lock.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	err = wp.DeleteWorkspace(ctx, ws.Name)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("wp.DeleteWorkspace(ctx, %q) err = %v, want %v", ws.Name, err, context.DeadlineExceeded)
+	}
+
+	if _, err := os.Stat(ws.AbsPath); err != nil {
+		t.Errorf("os.Stat(%q) after failed delete unexpected err = %v", ws.AbsPath, err)
+	}
+}
+
+func TestWorkspacePool_DeleteWorkspace_WaitsForLockRelease(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+	ws, err := wp.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("wp.CreateNewWorkspace(ctx) failed: %v", err)
+	}
+
+	lock := flock.New(wp.getLockFilePath())
+	if err := lock.Lock(); err != nil {
+		t.Fatalf("lock.Lock() failed: %v", err)
+	}
+
+	unlocked := make(chan struct{})
+	go func() {
+		defer close(unlocked)
+		time.Sleep(100 * time.Millisecond)
+		_ = lock.Unlock()
+	}()
+	t.Cleanup(func() {
+		<-unlocked
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := wp.DeleteWorkspace(ctx, ws.Name); err != nil {
+		t.Fatalf("wp.DeleteWorkspace(ctx, %q) unexpected err = %v", ws.Name, err)
+	}
+
+	if _, err := os.Stat(ws.AbsPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("os.Stat(%q) err = %v, want %v", ws.AbsPath, err, os.ErrNotExist)
+	}
+}

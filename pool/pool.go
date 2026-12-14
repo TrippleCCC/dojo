@@ -23,6 +23,10 @@ var (
 	NotInitialized                    = errors.New("dojo pool has not be initalized for given jj repo")
 	InitilaisedInDojoManagedWorkspace = errors.New("attempted to init dojo in a dojo managed workspace")
 	DojoWorkspacePoolAlreadyExists    = errors.New("dojo workspace pool already exists")
+	// ErrCannotDeleteDefaultWorkspace is returned when attempting to delete the default workspace.
+	ErrCannotDeleteDefaultWorkspace = errors.New("cannot delete default workspace")
+	// ErrWorkspaceNotFound is returned when the requested workspace does not exist in the pool.
+	ErrWorkspaceNotFound = errors.New("workspace not found in pool")
 )
 
 // Pattern for dojo workspace dirs
@@ -123,6 +127,59 @@ func (wp *WorkspacePool) CreateNewWorkspace(ctx context.Context) (Workspace, err
 
 	wp.workspaces = workspaces
 	return newWorkspace, nil
+}
+
+// DeleteWorkspace removes the named dojo-managed workspace from jj and deletes
+// its directory from the pool. The default workspace cannot be deleted.
+func (wp *WorkspacePool) DeleteWorkspace(ctx context.Context, workspaceName string) error {
+	if workspaceName == "default" {
+		return ErrCannotDeleteDefaultWorkspace
+	}
+
+	fileLock := flock.New(wp.getLockFilePath())
+	locked, err := fileLock.TryLockContext(ctx, 500*time.Millisecond)
+	if err != nil {
+		return fmt.Errorf("error getting a lock on the workspace pool: %w", err)
+	}
+	if !locked {
+		return errors.New("cant get lock on workspace pool")
+	}
+	defer fileLock.Unlock()
+
+	mostRecentWorkspaces, err := getWorkspaces(wp.WorkspacePoolPath())
+	if err != nil {
+		return fmt.Errorf("error getting pool workspaces: %w", err)
+	}
+	wp.workspaces = mostRecentWorkspaces
+
+	var target Workspace
+	found := false
+	for _, ws := range wp.workspaces {
+		if ws.Name == workspaceName {
+			target = ws
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ErrWorkspaceNotFound
+	}
+
+	forgetCmd := exec.Command("jj", "workspace", "forget", "--no-pager", target.Name)
+	if output, err := forgetCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("error forgetting jj workspace %q: %w: %s", target.Name, err, strings.TrimSpace(string(output)))
+	}
+
+	if err := os.RemoveAll(target.AbsPath); err != nil {
+		return fmt.Errorf("error removing workspace directory %q: %w", target.AbsPath, err)
+	}
+
+	workspaces, err := getWorkspaces(wp.WorkspacePoolPath())
+	if err != nil {
+		return fmt.Errorf("error getting pool workspaces: %w", err)
+	}
+	wp.workspaces = workspaces
+	return nil
 }
 
 // Attempts to resolve a workspace pool from the current working direcotry

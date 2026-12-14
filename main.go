@@ -6,6 +6,7 @@ import (
 	"context"
 	"dojo/pool"
 	"dojo/util"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,10 +67,34 @@ func main() {
 		listAllPoolWorkspaces(workspacePool)
 	case "create":
 		createNewWorkspace(workspacePool)
+	case "delete":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "expected workspace name: dojo delete <workspace-name>")
+			os.Exit(1)
+		}
+		deleteWorkspace(workspacePool, os.Args[2])
 	default:
-		fmt.Fprintf(os.Stderr, "expected 'list' subcommand\n")
+		fmt.Fprintf(os.Stderr, "expected 'init', 'list', 'create', or 'delete' subcommand\n")
 		os.Exit(1)
 	}
+}
+
+func deleteWorkspace(workspacePool *pool.WorkspacePool, workspaceName string) {
+	err := workspacePool.DeleteWorkspace(context.Background(), workspaceName)
+	switch {
+	case errors.Is(err, pool.ErrCannotDeleteDefaultWorkspace):
+		fmt.Fprintln(os.Stderr, "cannot delete the default workspace")
+		os.Exit(1)
+	case errors.Is(err, pool.ErrWorkspaceNotFound):
+		fmt.Fprintf(os.Stderr, "workspace %q not found in pool\n", workspaceName)
+		os.Exit(1)
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "failed to delete workspace %q: %v\n", workspaceName, err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Successfully deleted workspace '%s'\n", workspaceName)
+	os.Exit(0)
 }
 
 func createNewWorkspace(workspacePool *pool.WorkspacePool) {
