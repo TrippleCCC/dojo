@@ -1,4 +1,4 @@
-module dojo
+module github.com/TrippleCCC/dojo
 
 go 1.27.5
 

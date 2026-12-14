@@ -2,7 +2,6 @@ package process
 
 import (
 	"bufio"
-	"dojo/util"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/TrippleCCC/dojo/util"
 )
 
 // Details describes whether a workspace directory is currently in use by a process.

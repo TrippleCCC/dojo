@@ -2,8 +2,6 @@ package pool
 
 import (
 	"context"
-	"dojo/process"
-	"dojo/util"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TrippleCCC/dojo/process"
+	"github.com/TrippleCCC/dojo/util"
 
 	"github.com/gofrs/flock"
 )

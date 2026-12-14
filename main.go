@@ -4,9 +4,6 @@ package main
 
 import (
 	"context"
-	"dojo/pool"
-	"dojo/process"
-	"dojo/util"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +12,10 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+
+	"github.com/TrippleCCC/dojo/pool"
+	"github.com/TrippleCCC/dojo/process"
+	"github.com/TrippleCCC/dojo/util"
 )
 
 // This is the directory that all dojo managed workspaces are in
