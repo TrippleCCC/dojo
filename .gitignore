@@ -1,0 +1,9 @@
+# Compiled binary
+/dojo
+
+# Go test binaries and coverage output
+*.test
+*.out
+
+# macOS metadata
+.DS_Store
