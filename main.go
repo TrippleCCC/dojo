@@ -163,11 +163,17 @@ func listAllPoolWorkspaces(workspacePool *pool.WorkspacePool) {
 	output.WriteString(separator)
 	output.WriteString("\n")
 
+	workspaces, err := workspacePool.Workspaces()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error listing workspaces: %v\n", err)
+		os.Exit(1)
+	}
+
 	// Create columns for workspace details
 	w := tabwriter.NewWriter(&output, 0, 0, 3, ' ', 0)
 	fmt.Fprintln(w, "WORKSPCE NAME\tSTATUS\tDETAILS")
 
-	for _, workspace := range workspacePool.Workspaces() {
+	for _, workspace := range workspaces {
 		// TODO: This operation is semi expensive, might be a good idea to run in parallel
 		// for all workspaces
 		processDetails := checkIfWorkspaceIsInUse(workspace.AbsPath)

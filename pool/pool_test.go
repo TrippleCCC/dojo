@@ -139,7 +139,10 @@ func TestCreateWorkspacePoolFromCWD(t *testing.T) {
 
 	wantDefaultPath := filepath.Join(env.dojoDir, "projects/my-repo", "default")
 	wantWorkspaces := []Workspace{{Name: "default", AbsPath: wantDefaultPath, ID: -1}}
-	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := got.Workspaces()
+	if err != nil {
+		t.Errorf("got.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 
@@ -180,7 +183,10 @@ func TestCreateWorkspacePoolFromCWD_AlreadyExists(t *testing.T) {
 		AbsPath: filepath.Join(env.dojoDir, "projects/my-repo", "default"),
 		ID:      -1,
 	}}
-	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := got.Workspaces()
+	if err != nil {
+		t.Errorf("got.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 }
@@ -225,7 +231,10 @@ func TestResolveDojoWorkspacePoolFromCWD(t *testing.T) {
 		AbsPath: filepath.Join(env.dojoDir, "projects/my-repo", "default"),
 		ID:      -1,
 	}}
-	if gotWorkspaces := got.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := got.Workspaces()
+	if err != nil {
+		t.Errorf("got.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("got.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 }
@@ -324,7 +333,10 @@ func TestWorkspacePool_CreateNewWorkspace(t *testing.T) {
 		{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
 		want,
 	}
-	if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := wp.Workspaces()
+	if err != nil {
+		t.Errorf("wp.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 
@@ -417,7 +429,10 @@ func TestWorkspacePool_CreateNewWorkspace_StaleHandleRequeries(t *testing.T) {
 		{Name: "dojo-1", AbsPath: filepath.Join(wp2.WorkspacePoolPath(), "dojo-1"), ID: 1},
 		want,
 	}
-	if gotWorkspaces := wp2.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := wp2.Workspaces()
+	if err != nil {
+		t.Errorf("wp2.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("wp2.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 }
@@ -510,7 +525,10 @@ func TestWorkspacePool_CreateNewWorkspace_LockTimeout(t *testing.T) {
 	wantWorkspaces := []Workspace{
 		{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
 	}
-	if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := wp.Workspaces()
+	if err != nil {
+		t.Errorf("wp.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 }
@@ -585,7 +603,10 @@ func TestWorkspacePool_DeleteWorkspace(t *testing.T) {
 		{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
 		ws2,
 	}
-	if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := wp.Workspaces()
+	if err != nil {
+		t.Errorf("wp.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 
@@ -602,8 +623,11 @@ func TestWorkspacePool_DeleteWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveDojoWorkspacePoolFromCWD(%q) after DeleteWorkspace unexpected err = %v", env.dojoDir, err)
 	}
-	if gotWorkspaces := resolved.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
-		t.Errorf("resolved.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
+	gotResolvedWorkspaces, err := resolved.Workspaces()
+	if err != nil {
+		t.Errorf("resolved.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotResolvedWorkspaces, wantWorkspaces) {
+		t.Errorf("resolved.Workspaces() = %+v, want %+v", gotResolvedWorkspaces, wantWorkspaces)
 	}
 }
 
@@ -649,7 +673,10 @@ func TestWorkspacePool_DeleteWorkspace_Errors(t *testing.T) {
 			wantWorkspaces := []Workspace{
 				{Name: "default", AbsPath: filepath.Join(wp.WorkspacePoolPath(), "default"), ID: -1},
 			}
-			if gotWorkspaces := wp.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+			gotWorkspaces, err := wp.Workspaces()
+			if err != nil {
+				t.Errorf("wp.Workspaces() unexpected err = %v", err)
+			} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 				t.Errorf("wp.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 			}
 		})
@@ -682,7 +709,10 @@ func TestWorkspacePool_DeleteWorkspace_StaleHandleRequeries(t *testing.T) {
 	wantWorkspaces := []Workspace{
 		{Name: "default", AbsPath: filepath.Join(wp2.WorkspacePoolPath(), "default"), ID: -1},
 	}
-	if gotWorkspaces := wp2.Workspaces(); !slices.Equal(gotWorkspaces, wantWorkspaces) {
+	gotWorkspaces, err := wp2.Workspaces()
+	if err != nil {
+		t.Errorf("wp2.Workspaces() unexpected err = %v", err)
+	} else if !slices.Equal(gotWorkspaces, wantWorkspaces) {
 		t.Errorf("wp2.Workspaces() = %+v, want %+v", gotWorkspaces, wantWorkspaces)
 	}
 }

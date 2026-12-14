@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,10 +35,9 @@ const LOCK_FILE_FILE_NAME = ".lock"
 
 // Represents a dojo workspace pool
 type WorkspacePool struct {
-	dojoDir    string      // dojo base directory that manages this pool
-	path       string      // path inside dojo directory to this pool
-	repoPath   string      // path to main/original jj repo that is being managed
-	workspaces []Workspace //  workspace ids within "${dojoDir}/${path}"
+	dojoDir  string // dojo base directory that manages this pool
+	path     string // path inside dojo directory to this pool
+	repoPath string // path to main/original jj repo that is being managed
 }
 
 // Returns path to original repo
@@ -64,9 +62,9 @@ type Workspace struct {
 	ID      int // -1 for default workspaces
 }
 
-// Returns workspace names and paths
-func (wp *WorkspacePool) Workspaces() []Workspace {
-	return slices.Clone(wp.workspaces)
+// Workspaces returns the current workspaces in the pool.
+func (wp *WorkspacePool) Workspaces() ([]Workspace, error) {
+	return getWorkspaces(wp.WorkspacePoolPath())
 }
 
 func (wp *WorkspacePool) getLockFilePath() string {
@@ -84,17 +82,13 @@ func (wp *WorkspacePool) CreateNewWorkspace(ctx context.Context) (Workspace, err
 	}
 	defer fileLock.Unlock()
 
-	// Its possible that the number of workspaces might have changed while attaining the lock
-	// requery the workspaces
-
-	mostRecentWorkspaces, err := getWorkspaces(wp.WorkspacePoolPath())
+	workspaces, err := wp.Workspaces()
 	if err != nil {
-		return Workspace{}, fmt.Errorf("error getting workspace names")
+		return Workspace{}, fmt.Errorf("error getting pool workspaces: %w", err)
 	}
-	wp.workspaces = mostRecentWorkspaces
 
 	highestID := 0
-	for _, workspace := range wp.workspaces {
+	for _, workspace := range workspaces {
 		if workspace.Name == "default" {
 			continue
 		}
@@ -114,19 +108,11 @@ func (wp *WorkspacePool) CreateNewWorkspace(ctx context.Context) (Workspace, err
 		return Workspace{}, fmt.Errorf("error creating new jj workspace: %w", err)
 	}
 
-	newWorkspace := Workspace{
+	return Workspace{
 		Name:    newWorkspaceName,
 		AbsPath: newWorkspaceAbsPath,
 		ID:      newWorkspaceID,
-	}
-
-	workspaces, err := getWorkspaces(wp.WorkspacePoolPath())
-	if err != nil {
-		return Workspace{}, fmt.Errorf("error getting pool workspaces: %w", err)
-	}
-
-	wp.workspaces = workspaces
-	return newWorkspace, nil
+	}, nil
 }
 
 // DeleteWorkspace removes the named dojo-managed workspace from jj and deletes
@@ -146,15 +132,14 @@ func (wp *WorkspacePool) DeleteWorkspace(ctx context.Context, workspaceName stri
 	}
 	defer fileLock.Unlock()
 
-	mostRecentWorkspaces, err := getWorkspaces(wp.WorkspacePoolPath())
+	workspaces, err := wp.Workspaces()
 	if err != nil {
 		return fmt.Errorf("error getting pool workspaces: %w", err)
 	}
-	wp.workspaces = mostRecentWorkspaces
 
 	var target Workspace
 	found := false
-	for _, ws := range wp.workspaces {
+	for _, ws := range workspaces {
 		if ws.Name == workspaceName {
 			target = ws
 			found = true
@@ -174,11 +159,6 @@ func (wp *WorkspacePool) DeleteWorkspace(ctx context.Context, workspaceName stri
 		return fmt.Errorf("error removing workspace directory %q: %w", target.AbsPath, err)
 	}
 
-	workspaces, err := getWorkspaces(wp.WorkspacePoolPath())
-	if err != nil {
-		return fmt.Errorf("error getting pool workspaces: %w", err)
-	}
-	wp.workspaces = workspaces
 	return nil
 }
 
@@ -258,14 +238,6 @@ func createDojoWorkspacePool(repoAbsPath, dojoDirPath string) (*WorkspacePool, e
 		repoPath: repoAbsPath,
 	}
 
-	// TODO: perform some validation to confirm that all workspaces
-	// are valid jj repos.
-	workspaces, err := getWorkspaces(dojoPoolPath)
-	if err != nil {
-		return nil, err
-	}
-
-	workspacePool.workspaces = workspaces
 	return workspacePool, nil
 }
 
@@ -294,11 +266,6 @@ func resolveDojoWorkspacePool(repoAbsPath, dojoDirPath string) (*WorkspacePool, 
 			path:     filepath.Dir(dojoRelativePath), // path to dojo pool repo
 			repoPath: repoAbsPath,
 		}
-		workspaces, err := getWorkspaces(filepath.Dir(repoAbsPath))
-		if err != nil {
-			return nil, err
-		}
-		workspacePool.workspaces = workspaces
 
 		err = workspacePool.validateDojoWorkspacePool()
 		if err != nil {
@@ -329,11 +296,6 @@ func resolveDojoWorkspacePool(repoAbsPath, dojoDirPath string) (*WorkspacePool, 
 		path:     homeRelativeRepoPath,
 		repoPath: repoAbsPath,
 	}
-	workspaces, err := getWorkspaces(expectedDojoPoolDir)
-	if err != nil {
-		return nil, err
-	}
-	workspacePool.workspaces = workspaces
 
 	err = workspacePool.validateDojoWorkspacePool()
 	if err != nil {
@@ -405,11 +367,16 @@ func (wp *WorkspacePool) validateDojoWorkspacePool() error {
 		return NotInitialized
 	}
 
+	workspaces, err := wp.Workspaces()
+	if err != nil {
+		return err
+	}
+
 	// ensure that all workspaces are valid dojo repos, we do this concurrently...
 	var wg sync.WaitGroup
-	isValidWorkspace := make([]bool, len(wp.workspaces))
-	wg.Add(len(wp.workspaces))
-	for i, workspace := range wp.workspaces {
+	isValidWorkspace := make([]bool, len(workspaces))
+	wg.Add(len(workspaces))
+	for i, workspace := range workspaces {
 		go func() {
 			rootCmd := exec.Command("jj", "root", "--no-pager")
 			rootCmd.Dir = workspace.AbsPath
