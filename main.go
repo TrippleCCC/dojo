@@ -89,6 +89,9 @@ func deleteWorkspace(workspacePool *pool.WorkspacePool, workspaceName string) {
 	case errors.Is(err, pool.ErrWorkspaceNotFound):
 		fmt.Fprintf(os.Stderr, "workspace %q not found in pool\n", workspaceName)
 		os.Exit(1)
+	case errors.Is(err, pool.ErrWorkspaceInUse):
+		fmt.Fprintf(os.Stderr, "cannot delete workspace %q: %v\n", workspaceName, err)
+		os.Exit(1)
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "failed to delete workspace %q: %v\n", workspaceName, err)
 		os.Exit(1)

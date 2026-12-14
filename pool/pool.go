@@ -2,6 +2,7 @@ package pool
 
 import (
 	"context"
+	"dojo/process"
 	"dojo/util"
 	"errors"
 	"fmt"
@@ -26,6 +27,8 @@ var (
 	ErrCannotDeleteDefaultWorkspace = errors.New("cannot delete default workspace")
 	// ErrWorkspaceNotFound is returned when the requested workspace does not exist in the pool.
 	ErrWorkspaceNotFound = errors.New("workspace not found in pool")
+	// ErrWorkspaceInUse is returned when attempting to delete a workspace that is currently in use.
+	ErrWorkspaceInUse = errors.New("workspace is currently in use")
 )
 
 // Pattern for dojo workspace dirs
@@ -148,6 +151,13 @@ func (wp *WorkspacePool) DeleteWorkspace(ctx context.Context, workspaceName stri
 	}
 	if !found {
 		return ErrWorkspaceNotFound
+	}
+
+	if details := process.CheckWorkspaceInUse(target.AbsPath); details != nil {
+		if details.Name != "" {
+			return fmt.Errorf("%w by %d (%s)", ErrWorkspaceInUse, details.PID, details.Name)
+		}
+		return fmt.Errorf("%w by %d", ErrWorkspaceInUse, details.PID)
 	}
 
 	forgetCmd := exec.Command("jj", "workspace", "forget", "--no-pager", target.Name)

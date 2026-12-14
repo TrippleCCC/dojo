@@ -790,3 +790,46 @@ func TestWorkspacePool_DeleteWorkspace_WaitsForLockRelease(t *testing.T) {
 		t.Errorf("os.Stat(%q) err = %v, want %v", ws.AbsPath, err, os.ErrNotExist)
 	}
 }
+
+func TestWorkspacePool_DeleteWorkspace_InUse(t *testing.T) {
+	env := setupTestEnv(t)
+	repoPath := env.createJJRepo("projects/my-repo")
+	env.chdir(repoPath)
+
+	wp, err := CreateWorkspacePoolFromCWD(env.dojoDir)
+	if err != nil {
+		t.Fatalf("CreateWorkspacePoolFromCWD(%q) failed: %v", env.dojoDir, err)
+	}
+	ws, err := wp.CreateNewWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("wp.CreateNewWorkspace(ctx) failed: %v", err)
+	}
+
+	cmd := exec.Command("sleep", "30")
+	cmd.Dir = ws.AbsPath
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("failed to start sleep process: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	err = wp.DeleteWorkspace(context.Background(), ws.Name)
+	if !errors.Is(err, ErrWorkspaceInUse) {
+		t.Errorf("wp.DeleteWorkspace(ctx, %q) err = %v, want %v", ws.Name, err, ErrWorkspaceInUse)
+	}
+
+	if _, err := os.Stat(ws.AbsPath); err != nil {
+		t.Errorf("os.Stat(%q) after rejected delete unexpected err = %v", ws.AbsPath, err)
+	}
+
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("failed to kill sleep process: %v", err)
+	}
+	_ = cmd.Wait()
+
+	if err := wp.DeleteWorkspace(context.Background(), ws.Name); err != nil {
+		t.Errorf("wp.DeleteWorkspace(ctx, %q) after process exit unexpected err = %v", ws.Name, err)
+	}
+}
