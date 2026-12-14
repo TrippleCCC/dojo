@@ -158,7 +158,7 @@ func listAllPoolWorkspaces(workspacePool *pool.WorkspacePool) {
 			status = "[IDLE]"
 			details = "--"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s", workspace.Name, status, details)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", workspace.Name, status, details)
 	}
 	w.Flush()
 

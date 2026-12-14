@@ -104,7 +104,7 @@ func (wp *WorkspacePool) CreateNewWorkspace(ctx context.Context) (Workspace, err
 	newWorkspaceName := fmt.Sprintf("dojo-%d", newWorkspaceID)
 	newWorkspaceAbsPath := filepath.Join(wp.dojoDir, wp.path, newWorkspaceName)
 
-	workspaceCmd := exec.Command("jj", "workspace", "add", "--name", newWorkspaceName, newWorkspaceAbsPath)
+	workspaceCmd := exec.Command("jj", "workspace", "add", "--name", newWorkspaceName, "-r", "root()", newWorkspaceAbsPath)
 	err = workspaceCmd.Run()
 	if err != nil {
 		return Workspace{}, fmt.Errorf("error creating new jj workspace: %w", err)
