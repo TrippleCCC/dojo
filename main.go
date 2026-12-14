@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"dojo/pool"
+	"dojo/process"
 	"dojo/util"
 	"errors"
 	"fmt"
@@ -176,7 +177,7 @@ func listAllPoolWorkspaces(workspacePool *pool.WorkspacePool) {
 	for _, workspace := range workspaces {
 		// TODO: This operation is semi expensive, might be a good idea to run in parallel
 		// for all workspaces
-		processDetails := checkIfWorkspaceIsInUse(workspace.AbsPath)
+		processDetails := process.CheckWorkspaceInUse(workspace.AbsPath)
 
 		var (
 			status  string
@@ -184,7 +185,11 @@ func listAllPoolWorkspaces(workspacePool *pool.WorkspacePool) {
 		)
 		if processDetails != nil {
 			status = "[IN USE]"
-			details = fmt.Sprintf("by %s", processDetails)
+			if processDetails.Name != "" {
+				details = fmt.Sprintf("by %d (%s)", processDetails.PID, processDetails.Name)
+			} else {
+				details = fmt.Sprintf("by %d", processDetails.PID)
+			}
 		} else {
 			status = "[IDLE]"
 			details = "--"
@@ -195,16 +200,4 @@ func listAllPoolWorkspaces(workspacePool *pool.WorkspacePool) {
 
 	fmt.Print(output.String() + "\n")
 	os.Exit(0)
-}
-
-type ProcessDetails struct {
-}
-
-func (p *ProcessDetails) String() string {
-	return ""
-}
-
-func checkIfWorkspaceIsInUse(workspaceDirectoryPath string) *ProcessDetails {
-	_ = workspaceDirectoryPath
-	return nil
 }
